@@ -154,12 +154,50 @@
       list-style: none;
       > li {
         display: flex;
-        align-items: baseline;
-        gap: 8px;
+        align-items: center;
         overflow-wrap: anywhere;
-        > .attachmentSize {
-          color: var(--vscode-descriptionForeground);
-          white-space: nowrap;
+        > .attachmentDownload {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          max-width: 100%;
+          padding: 4px 8px;
+          border: 1px solid transparent;
+          border-radius: 4px;
+          color: var(--vscode-foreground);
+          background: transparent;
+          font: inherit;
+          text-align: left;
+          cursor: pointer;
+          > svg {
+            flex: none;
+            height: 1em;
+            color: var(--vscode-textLink-foreground);
+          }
+          > .attachmentSize {
+            margin-left: 4px;
+            color: var(--vscode-descriptionForeground);
+            white-space: nowrap;
+          }
+        }
+        > .attachmentDownload:hover {
+          color: var(
+            --vscode-textLink-activeForeground,
+            var(--vscode-textLink-foreground)
+          );
+          background: var(--vscode-list-hoverBackground, transparent);
+        }
+        > .attachmentDownload:focus-visible {
+          outline: 1px solid var(--vscode-focusBorder);
+          outline-offset: 1px;
+        }
+        > .attachmentDownload:disabled {
+          color: var(
+            --vscode-disabledForeground,
+            var(--vscode-descriptionForeground)
+          );
+          cursor: default;
+          opacity: 0.7;
         }
       }
     }

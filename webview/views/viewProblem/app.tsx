@@ -228,7 +228,11 @@ export default function Problem({
             <Markdown>{problemContent.hint}</Markdown>
           </div>
         )}
-        <ProblemAttachments attachments={data.problem.attachments} />
+        <ProblemAttachments
+          pid={data.problem.pid}
+          contestId={data.contest?.id}
+          attachments={data.problem.attachments}
+        />
       </div>
     </>
   );

@@ -9,6 +9,7 @@ import jumpToCphEventEmitter from './jumpToCphEventEmitter';
 import { tagManager } from '@/utils/tagManager';
 import { createSubmissionControls } from './submissionControls';
 import { buildProblemMarkdown } from './problemMarkdown';
+import { downloadProblemAttachmentToDisk } from './problemAttachments';
 
 export default async function showProblemWebview(data: ProblemData) {
   const panel = vscode.window.createWebviewPanel(
@@ -31,6 +32,7 @@ export default async function showProblemWebview(data: ProblemData) {
       await vscode.env.clipboard.writeText(buildProblemMarkdown(data, locale));
       await vscode.window.showInformationMessage('题面 Markdown 已复制');
     },
+    DownloadProblemAttachment: downloadProblemAttachmentToDisk,
     ...submissionControls.handlers
   });
   const jumpToCphListener = jumpToCphEventEmitter.event(() => {

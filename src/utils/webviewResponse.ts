@@ -7,7 +7,9 @@ type Validator = (data: unknown) => boolean;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const isString = (value: unknown) => typeof value === 'string';
+const isString = (value: unknown): value is string => typeof value === 'string';
+const isNonEmptyString = (value: unknown): value is string =>
+  isString(value) && value.length > 0;
 const isNumber = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value);
 const isInteger = (value: unknown) =>
@@ -70,6 +72,14 @@ const requestValidators = {
   RecordReady: isVoid,
   DownloadTestcase: (data: unknown) =>
     hasShape(data, { testcaseId: isNonnegativeInteger }),
+  DownloadProblemAttachment: (data: unknown) =>
+    hasShape(data, {
+      pid: isNonEmptyString,
+      attachmentId: isNonEmptyString,
+      filename: isNonEmptyString,
+      size: value => value === undefined || isNonnegativeInteger(value),
+      contestId: value => value === undefined || isPositiveInteger(value)
+    }),
   ProblemListSearch: (data: unknown) =>
     hasShape(data, {
       page: isPositiveInteger,
@@ -89,10 +99,6 @@ const getErrorMessage = (error: unknown) =>
 const hasOwn = (value: object, key: PropertyKey) =>
   Object.prototype.hasOwnProperty.call(value, key);
 
-/**
- * 重新封装 vscode webview message，方便在需要以类似 http 的形式获取返回值的形式使用。这是用于处理请求的函数。
- * @param handles 一个对象，其中请求类型字符串为键，请求体为一个接受请求体、返回请求类型的函数
- */
 export default function useWebviewResponseHandle<K extends keyof MessageTypes>(
   webview: vscode.Webview,
   handles: {

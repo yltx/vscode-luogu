@@ -152,6 +152,19 @@ type DownloadTestcaseMessageType = WebviewMessage<
   WebviewRequestMessage<'DownloadTestcase', { testcaseId: number }>,
   WebviewResponseMessage<boolean>
 >;
+type DownloadProblemAttachmentMessageType = WebviewMessage<
+  WebviewRequestMessage<
+    'DownloadProblemAttachment',
+    {
+      pid: string;
+      attachmentId: string;
+      filename: string;
+      size?: number;
+      contestId?: number;
+    }
+  >,
+  WebviewResponseMessage<boolean>
+>;
 type ProblemListSearchMessageType = WebviewMessage<
   WebviewRequestMessage<
     'ProblemListSearch',
@@ -195,6 +208,7 @@ type MessageTypes = MessageTypesBase<
     QueryDownloadableTestcaseMessageType,
     RecordReadyMessageType,
     DownloadTestcaseMessageType,
+    DownloadProblemAttachmentMessageType,
     ProblemListSearchMessageType,
     OpenProblemFromListMessageType
   ]
