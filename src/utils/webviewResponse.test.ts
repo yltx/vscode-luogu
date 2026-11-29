@@ -82,6 +82,72 @@ describe('useWebviewResponseHandle', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it('validates problem attachment download requests', async () => {
+    const webview = new FakeWebview();
+    const handler = vi.fn(() => true);
+    useWebviewResponseHandle(webview as never, {
+      DownloadProblemAttachment: handler
+    });
+
+    await webview.receive({
+      type: 'DownloadProblemAttachment',
+      data: {
+        pid: 'P18115',
+        attachmentId: 'bc4dxv7o',
+        filename: 'chord.zip',
+        size: 1889,
+        contestId: 42
+      },
+      uuid
+    });
+    await webview.receive({
+      type: 'DownloadProblemAttachment',
+      data: { pid: 'P18115', attachmentId: 'bc4dxv7o', filename: 'chord.zip' },
+      uuid
+    });
+
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(webview.postMessage).toHaveBeenCalledWith({ data: true, uuid });
+
+    const invalidPayloads = [
+      { pid: '', attachmentId: 'bc4dxv7o', filename: 'chord.zip' },
+      { pid: 'P18115', attachmentId: '', filename: 'chord.zip' },
+      { pid: 'P18115', attachmentId: 'bc4dxv7o', filename: '' },
+      {
+        pid: 'P18115',
+        attachmentId: 'bc4dxv7o',
+        filename: 'chord.zip',
+        size: -1
+      },
+      {
+        pid: 'P18115',
+        attachmentId: 'bc4dxv7o',
+        filename: 'chord.zip',
+        size: 1.5
+      },
+      {
+        pid: 'P18115',
+        attachmentId: 'bc4dxv7o',
+        filename: 'chord.zip',
+        contestId: '42'
+      },
+      {
+        pid: 'P18115',
+        attachmentId: 'bc4dxv7o',
+        filename: 'chord.zip',
+        contestId: 0
+      }
+    ];
+    for (const data of invalidPayloads)
+      await webview.receive({ type: 'DownloadProblemAttachment', data, uuid });
+
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(webview.postMessage).toHaveBeenLastCalledWith({
+      error: 'Invalid data for Webview message: DownloadProblemAttachment',
+      uuid
+    });
+  });
+
   it('validates problem list filters before API dispatch', async () => {
     const webview = new FakeWebview();
     const handler = vi.fn();

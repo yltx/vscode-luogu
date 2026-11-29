@@ -23,7 +23,8 @@ const {
   axios,
   sendMail2fa,
   queryDownloadableTestcase,
-  downloadTestcase
+  downloadTestcase,
+  downloadProblemAttachment
 } = await import('./api');
 
 describe('CSRF_TOKEN_REGEX', () => {
@@ -172,6 +173,18 @@ describe('API routes', () => {
       '/fe/api/record/downloadTestcase/123'
     );
   });
+
+  it('builds problem attachment download routes', () => {
+    expect(API.PROBLEM_ATTACHMENT('P18115', 'bc4dxv7o')).toBe(
+      '/problem/P18115/attachment/bc4dxv7o'
+    );
+    expect(API.PROBLEM_ATTACHMENT('P18115', 'bc4dxv7o', 42)).toBe(
+      '/problem/P18115/attachment/bc4dxv7o?contest=42'
+    );
+    expect(API.PROBLEM_ATTACHMENT('P 1', 'a/b')).toBe(
+      '/problem/P%201/attachment/a%2Fb'
+    );
+  });
 });
 
 describe('record testcase downloads', () => {
@@ -255,6 +268,81 @@ describe('record testcase downloads', () => {
     });
 
     await expect(downloadTestcase(123, 4)).rejects.toThrow('无效的测试点内容');
+  });
+});
+
+describe('problem attachment downloads', () => {
+  it('requests attachment bytes with progress and disables the default timeout', async () => {
+    const progress = vi.fn();
+    let requestedUrl: string | undefined;
+    let requestedTimeout: number | undefined;
+    let requestedResponseType: string | undefined;
+    axios.defaults.adapter = async config => {
+      requestedUrl = config.url;
+      requestedTimeout = config.timeout;
+      requestedResponseType = config.responseType;
+      config.onDownloadProgress?.({ loaded: 5, total: 10 } as never);
+      return {
+        data: new Uint8Array([1, 2, 3]),
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config
+      };
+    };
+
+    const bytes = await downloadProblemAttachment('P18115', 'bc4dxv7o', {
+      contestId: 42,
+      onProgress: progress
+    });
+
+    expect(requestedUrl).toBe('/problem/P18115/attachment/bc4dxv7o?contest=42');
+    expect(requestedTimeout).toBe(0);
+    expect(requestedResponseType).toBe('arraybuffer');
+    expect(Array.from(bytes)).toEqual([1, 2, 3]);
+    expect(progress).toHaveBeenCalledWith(5, 10);
+  });
+
+  it('accepts ArrayBuffer responses', async () => {
+    axios.defaults.adapter = async config => ({
+      data: new Uint8Array([9, 8]).buffer,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config
+    });
+
+    const bytes = await downloadProblemAttachment('P18115', 'bc4dxv7o');
+
+    expect(Array.from(bytes)).toEqual([9, 8]);
+  });
+
+  it('rejects empty attachment responses', async () => {
+    axios.defaults.adapter = async config => ({
+      data: new Uint8Array(0),
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config
+    });
+
+    await expect(
+      downloadProblemAttachment('P18115', 'bc4dxv7o')
+    ).rejects.toThrow('洛谷返回了空的附件内容');
+  });
+
+  it('rejects unexpected response payloads', async () => {
+    axios.defaults.adapter = async config => ({
+      data: 'not-bytes',
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config
+    });
+
+    await expect(
+      downloadProblemAttachment('P18115', 'bc4dxv7o')
+    ).rejects.toThrow('洛谷返回了空的附件内容');
   });
 });
 

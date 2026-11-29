@@ -97,6 +97,14 @@ export namespace API {
     `/fe/api/record/queryDownloadableTestcase/${rid}`;
   export const DOWNLOAD_TESTCASE = (rid: number) =>
     `/fe/api/record/downloadTestcase/${rid}`;
+  export const PROBLEM_ATTACHMENT = (
+    pid: string,
+    attachmentId: string,
+    contestId?: number
+  ) =>
+    `/problem/${encodeURIComponent(pid)}/attachment/${encodeURIComponent(
+      attachmentId
+    )}` + (contestId === undefined ? '' : `?contest=${contestId}`);
 }
 
 declare module 'axios' {
@@ -535,6 +543,43 @@ export const downloadTestcase = async (
       )
         throw new Error('洛谷返回了无效的测试点内容');
       return { input: data.data.input, output: data.data.output };
+    });
+
+export type ProblemAttachmentDownloadOptions = {
+  contestId?: number;
+  signal?: AbortSignal;
+  onProgress?: (loaded: number, total: number) => void;
+};
+
+const toUint8Array = (data: unknown): Uint8Array | undefined => {
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  return undefined;
+};
+
+export const downloadProblemAttachment = async (
+  pid: string,
+  attachmentId: string,
+  options: ProblemAttachmentDownloadOptions = {}
+): Promise<Uint8Array> =>
+  axios
+    .get<unknown>(
+      API.PROBLEM_ATTACHMENT(pid, attachmentId, options.contestId),
+      {
+        responseType: 'arraybuffer',
+        signal: options.signal,
+        timeout: 0,
+        maxContentLength: Infinity,
+        maxBodyLength: Infinity,
+        onDownloadProgress: progress =>
+          options.onProgress?.(progress.loaded, progress.total ?? 0)
+      }
+    )
+    .then(response => {
+      const bytes = toUint8Array(response.data);
+      if (!bytes || bytes.byteLength === 0)
+        throw new Error('洛谷返回了空的附件内容');
+      return bytes;
     });
 
 export const fetch3kHomepage = async () =>

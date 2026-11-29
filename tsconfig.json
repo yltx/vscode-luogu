@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "module": "ES2022",
-    "moduleResolution": "Node",
+    "moduleResolution": "Bundler",
     "target": "ES2020",
     "outDir": "dist",
     "lib": ["DOM", "ESNext"],
@@ -9,12 +9,11 @@
     "rootDir": ".",
     "strict": true,
     "noImplicitAny": false,
-    "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"],
-      "@w/*": ["webview/*"],
-      "@r/*": ["resources/*"],
-      "luogu-api": ["luogu-api-docs/luogu-api"]
+      "@/*": ["./src/*"],
+      "@w/*": ["./webview/*"],
+      "@r/*": ["./resources/*"],
+      "luogu-api": ["./luogu-api-docs/luogu-api"]
     },
     "esModuleInterop": true,
     "jsx": "react",
