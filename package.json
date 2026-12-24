@@ -635,7 +635,7 @@
     "@fortawesome/free-solid-svg-icons": "^7.1.0",
     "@fortawesome/react-fontawesome": "^3.1.0",
     "@luogu-saver-next/markdown-renderer": "^1.0.3",
-    "axios": "1.20.0",
+    "axios": "1.22.0",
     "hast-util-from-html": "^2.0.2",
     "hast-util-to-html": "^9.0.5",
     "katex": "^0.16.22",
