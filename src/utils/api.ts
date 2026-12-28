@@ -21,7 +21,7 @@ import {
   SolutionsData,
   UserSummary
 } from 'luogu-api';
-import { askForCaptcha, cookieString, praseCookie } from './workspaceUtils';
+import { cookieString, praseCookie } from './workspaceUtils';
 import { needLogin } from './uiUtils';
 import CsrfTokenManager from './csrfTokenManager';
 import type {
@@ -52,6 +52,8 @@ export namespace API {
   export const INDEX = `/`;
   export const CAPTCHA_IMAGE = '/api/verify/captcha';
   export const LOGIN_CAPTCHA_IMAGE = `/lg4/captcha`;
+  export const SUBMIT_CODE = (pid: string) =>
+    `/v4.api/judge/submit/${encodeURIComponent(pid)}`;
   export const CONTEST = (cid: number) => `/contest/${cid}?_contentOnly=1`;
   export const LOGIN_ENDPOINT = `/do-auth/password`;
   export const SEND_MAIL_2FA = `/auth/motp/request`;
@@ -709,31 +711,59 @@ export const getErrorMessage = (err: unknown) => {
   return String(err);
 };
 
+type SubmissionResponse = {
+  rid?: unknown;
+  errorType?: string;
+  errorData?: { type?: string };
+  errorMessage?: string;
+};
+
 export async function submitCode(
   { pid, cid }: { pid: string; cid?: number },
   code: string,
-  language: number = 0,
-  enableO2: boolean = false,
+  lang = 0,
+  opt2 = false,
   captcha?: string
-) {
-  const url =
-    `/fe/api/problem/submit/${pid}` + (cid ? `?contestId=${cid}` : '');
-  return axios
-    .post<{ rid: number }>(url, {
-      code: code,
-      lang: language,
-      enableO2: +enableO2,
-      captcha
-    })
-    .then(res => res.data.rid)
-    .catch(async e => {
-      if (!isAxiosError(e) || e.response?.data?.errorMessage !== '验证码错误')
-        throw e;
-      const input = await askForCaptcha();
-      if (input === undefined) throw new Error('已取消');
-      return submitCode({ pid, cid }, code, language, enableO2, input);
+): Promise<number | 'image' | 'web'> {
+  type Response = SubmissionResponse & { data?: SubmissionResponse };
+  const response = await axios
+    .post<Response>(
+      API.SUBMIT_CODE(pid),
+      { code, lang, opt2, ...(captcha ? { captcha } : {}) },
+      { params: cid ? { contestId: cid } : undefined, timeout: 30000 }
+    )
+    .catch((err: unknown) => {
+      if (!isAxiosError<Response>(err)) throw err;
+      // 不将包含代码和登录信息的 Axios 请求对象交给通用错误日志。
+      if (!err.response)
+        throw new Error(
+          '网络异常，提交状态未知，请先查看评测记录，避免重复提交。'
+        );
+      return err.response;
     });
+
+  const { data, status } = response;
+  const result = data?.data ?? data;
+  const error = data?.errorType || data?.errorMessage ? data : result;
+  if (
+    typeof error?.errorType === 'string' &&
+    error.errorType.endsWith('CaptchaChallengeException')
+  )
+    return error.errorData?.type === 'IMAGE' ? 'image' : 'web';
+  if (error?.errorMessage === '验证码错误') return 'web';
+  if (error?.errorMessage) throw new Error(error.errorMessage);
+  if (status < 200 || status >= 300) throw new Error(`洛谷返回 HTTP ${status}`);
+
+  const raw = data?.rid ?? result?.rid;
+  const rid =
+    typeof raw === 'string' && /^[1-9]\d*$/.test(raw) ? Number(raw) : raw;
+  if (typeof rid !== 'number' || !Number.isSafeInteger(rid) || rid <= 0)
+    throw new Error(
+      '洛谷未返回有效的评测编号，请先查看评测记录，避免重复提交。'
+    );
+  return rid;
 }
+
 export async function checkCookie(oldCookie: Cookie) {
   const res = await axios.get(API.CLIENT_ID, {
     myInterceptors_notCheckCookie: true,

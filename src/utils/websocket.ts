@@ -1,126 +1,85 @@
-import * as vscode from 'vscode';
+import { gunzipSync } from 'zlib';
 import WebSocket from 'ws';
+import type { MessageTypes } from '@w/views/record/data';
 import { cookieString } from './workspaceUtils';
-import { needLogin } from './uiUtils';
 
-import {
-  ClientboundHeartbeatMessage,
-  ClientboundJoinResultMessage,
-  ClientboundServerBroadcastMessage,
-  ServerboundJoinChannelMessage
-} from 'luogu-api';
+export const WEBSOCKET_URL = 'wss://ws2.luogu.com.cn/ws';
 
-export interface ChannelsType<Channel extends string, Inital, Receive, Send> {
-  channel: Channel;
-  inital: Inital;
-  receive: Receive;
-  send: Send;
-}
-export namespace WebsocketSchema {
-  export type RecordTrack = ChannelsType<
-    'record.track',
-    import('luogu-api').ClientboundInitialRecordStatusMessageData,
-    import('luogu-api').ClientboundRecordStatusMessageData,
-    never
-  >;
+// ws2 帧由频道名的字节数、频道名、事件类型和可选的消息体组成。
+const Welcome = 0x01;
+const Message = 0x10;
+const Heartbeat = 0xc0;
+
+function heartbeat(channel: string) {
+  const name = Buffer.from(channel);
+  return Buffer.concat([
+    Buffer.from([name.length]),
+    name,
+    Buffer.from([Heartbeat])
+  ]);
 }
 
-export const WEBSOCKET_URL = 'wss://ws.luogu.com.cn/ws';
-
-export async function createWebsocket<
-  SC extends ChannelsType<string, unknown, unknown, unknown>
->(channel: SC['channel'], channel_param: string) {
+export async function subscribeToRecord(
+  rid: number,
+  onUpdate: (record: MessageTypes['data']) => void
+) {
   const cookie = await globalThis.luogu.authProvider.cookie();
-  if (!cookie.uid) {
-    needLogin();
-    throw new Error('未登录');
-  }
+  if (!cookie.uid) throw new Error('未登录');
+  const channel = `Record:${rid}`;
   const ws = new WebSocket(WEBSOCKET_URL, {
-    headers: {
-      cookie: cookieString(cookie)
-    },
-    timeout: 6000
+    headers: { cookie: cookieString(cookie) },
+    handshakeTimeout: 6000
   });
-  const ev = new vscode.EventEmitter<
-    | { type: 'receive'; data: SC['receive'] }
-    | { type: 'close' }
-    | { type: 'error'; data: Error }
-  >();
-  return new Promise<{
-    data: SC['inital'];
-    event: typeof ev;
-    close: () => void;
-    send: (data: SC['send']) => Promise<void>;
-    dispose: () => void;
-  }>((resolve, reject) => {
-    let settled = false;
-    let disposed = false;
-    const dispose = () => {
-      if (disposed) return;
-      disposed = true;
-      clearTimeout(handshakeTimeout);
-      ws.close();
-      ev.dispose();
-    };
-    const fail = (error: unknown) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(handshakeTimeout);
-      reject(error);
-    };
-    const handshakeTimeout = setTimeout(
-      () =>
-        fail(
-          new Error(
-            'Websocket did not receive handshake response when join channel ' +
-              channel
-          )
-        ),
-      6000
-    );
-    ws.on('open', () => {
-      ws.send(
-        JSON.stringify({
-          type: 'join_channel',
-          channel,
-          channel_param
-        } satisfies ServerboundJoinChannelMessage),
-        err => {
-          if (err) fail(err);
-        }
-      );
-    })
-      .on('message', str => {
-        const dat = JSON.parse(str.toString()) as
-          | ClientboundJoinResultMessage<SC['inital']>
-          | (ClientboundServerBroadcastMessage & SC['receive'])
-          | ClientboundHeartbeatMessage;
-        console.debug('Received websocket message', dat);
-        if (dat._ws_type === 'join_result') {
-          if (settled) return;
-          settled = true;
-          clearTimeout(handshakeTimeout);
-          return void resolve({
-            data: dat.welcome_message,
-            event: ev,
-            close: () => ws.close(),
-            send: data =>
-              new Promise((resolve, reject) =>
-                ws.send(JSON.stringify(data), err =>
-                  err ? reject(err) : resolve()
-                )
-              ),
-            dispose
-          });
-        }
-        if (dat._ws_type === 'server_broadcast')
-          ev.fire({ type: 'receive', data: dat });
-      })
-      .on('error', e => (fail(e), ev.fire({ type: 'error', data: e })))
-      .on('close', () => ev.fire({ type: 'close' }));
-  }).catch(e => {
-    ev.dispose();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    clearInterval(timer);
     ws.close();
-    throw e;
+  };
+  const keepAlive = () => {
+    if (disposed || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(heartbeat(channel));
+    ws.send(heartbeat(''));
+  };
+  ws.on('open', () => {
+    if (disposed) return;
+    keepAlive();
+    timer = setInterval(keepAlive, 20000);
   });
+  ws.on('error', dispose);
+  ws.on('close', dispose);
+  ws.on('message', (frame, binary) => {
+    if (disposed || !binary || !Buffer.isBuffer(frame)) return;
+    const end = 1 + frame[0];
+    if (frame.length < end + 1 || frame.toString('utf8', 1, end) !== channel)
+      return;
+    if (frame[end] !== Welcome && frame[end] !== Message) return;
+    const payload = frame.subarray(end + 1);
+    let record;
+    try {
+      const json =
+        payload[0] === 0x1f && payload[1] === 0x8b
+          ? gunzipSync(payload, { maxOutputLength: 8 * 1024 * 1024 })
+          : payload;
+      record = JSON.parse(json.toString('utf8'))?.record;
+    } catch {
+      // 无效消息留给记录页的 HTTP 刷新处理。
+      return;
+    }
+    if (
+      record?.id !== rid ||
+      !Number.isInteger(record.status) ||
+      !record.detail
+    )
+      return;
+    onUpdate({
+      ...record,
+      memory: record.memory == null ? null : Number(record.memory),
+      time: record.time == null ? null : Number(record.time),
+      score: record.score == null ? null : Number(record.score)
+    });
+  });
+  return { dispose };
 }

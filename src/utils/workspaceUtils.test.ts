@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('vscode', () => ({ default: {} }));
-vi.mock('./api', () => ({ getCaptcha: vi.fn(), parseProblemID: () => '' }));
+vi.mock('./api', () => ({
+  getLoginCaptcha: vi.fn(),
+  parseProblemID: () => ''
+}));
 
 const { cookieString, praseCookie, getUserSvg, getArticleCategory } =
   await import('./workspaceUtils');

@@ -12,7 +12,7 @@ import {
   defaultLanguageVersion
 } from '@/utils/shared';
 import { isAxiosError } from 'axios';
-import { getCaptcha, parseProblemID } from './api';
+import { getLoginCaptcha, parseProblemID } from './api';
 import path from 'path';
 
 export function getSelectedDifficulty(selected: string): number {
@@ -219,23 +219,26 @@ export async function askForLanguage(fileExt: string) {
 }
 
 export async function askForCaptcha() {
-  let input: string | undefined;
   const panel = vscode.window.createWebviewPanel(
     'captcha',
     '验证码',
     vscode.ViewColumn.Active
   );
-  do {
-    const img = await getCaptcha();
-    panel.webview.html = `<img src="data:image/png;base64,${img.toString('base64')}">`;
-    input = await vscode.window.showInputBox({
-      prompt: '请输入验证码',
-      ignoreFocusOut: true,
-      placeHolder: '留空以刷新验证码'
-    });
-  } while (input === '');
-  panel.dispose();
-  return input;
+  try {
+    for (;;) {
+      // 新版评测与登录共用 /lg4/captcha，邮箱验证仍使用 /api/verify/captcha。
+      const img = await getLoginCaptcha();
+      panel.webview.html = `<img src="data:image/png;base64,${img.toString('base64')}">`;
+      const input = await vscode.window.showInputBox({
+        prompt: '输入验证码并按回车提交，按 Esc 取消',
+        ignoreFocusOut: true,
+        placeHolder: '留空以刷新验证码'
+      });
+      if (input === undefined || input.trim()) return input?.trim();
+    }
+  } finally {
+    panel.dispose();
+  }
 }
 
 export function getWebviewViewColumn(): vscode.ViewColumn {
