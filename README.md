@@ -1,59 +1,55 @@
-# vscode-luogu
+# VSCode Luogu (洛谷)
 
-轻松的让你在 VSCode 上使用洛谷。
+仿照 `vscode-pta` 打造的轻量、零运行时依赖的洛谷（`www.luogu.com.cn`）VS Code 刷题扩展。
 
-## 使用说明
+## 核心特点
 
-**请参考 `Github` 上的 [wiki](https://www.github.com/yltx/vscode-luogu/wiki) 页面。**
+- **单面板原地跳转（告别标签页爆炸）**：全局仅维护一个 `WorkspaceWebview` 工作区面板，在**题库列表 → 题单广场 → 题单详情 → 题目详情 → 题解**之间全部原地切换，内置 `← 返回` 历史栈；评测结果同样复用单个 `SubmissionWebview` 面板。
+- **全键盘操作（`Alt+L` 和弦前缀）**：与 `vscode-pta` 的 `Alt+P` 对称，避开 `Ctrl+Alt+G` 快捷键冲突。
+- **适配洛谷新版 API 与评测机**：支持 `x-lentille-request: content-only` JSON 及 `<script id="lentille-context">` HTML 兜底解析；提交使用 `POST /v4.api/judge/submit/{pid}`（`opt2: boolean`），并带渐进式记录轮询。
+- **安全的浏览器自动登录**：拉起独立隔离的 Chrome/Edge 临时窗口完成登录（支持账密、验证码、扫码），自动校验并保存 `_uid` / `__client_id` 至 VS Code `SecretStorage`；失败时支持手动粘贴 Cookie 兜底。
+- **本地样例测试与自定义缺省源**：支持 C / C++ / Python 本地样例对比测试，内置 C/C++ 缺省源采用 **Allman 大括号风格**，并支持占位符与 `$0` 光标定位。
 
-> 在 issue 或者 QQ 群中提问 wiki 中有的内容，极有可能被无视或者攻击。
+## 常用快捷键（`Alt+L`）
 
-## 完成功能
+| 快捷键 | 功能 |
+| :--- | :--- |
+| `Alt+L L` | 打开洛谷快捷菜单 |
+| `Alt+L B` | 浏览题库（筛选 / 搜索 / 分页） |
+| `Alt+L D` | 浏览题单广场 |
+| `Alt+L P` | 输入题号或链接打开题目 / 题单 |
+| `Alt+L S` | 在当前题库页/题单内快速切换题目 |
+| `Alt+L [` / `Alt+L ]` | 上一题 / 下一题 |
+| `Alt+L Backspace` | 面板内返回上一页 |
+| `Alt+L C` | 开始做题（创建/打开代码并定位 `$0`） |
+| `Alt+L T` | 本地测试样例 |
+| `Alt+L Enter` | 提交当前代码 |
+| `Alt+L R` | 查看/刷新最近一次评测 |
+| `Alt+L X` | 查看当前题目题解 |
+| `Alt+L H` | 随机跳题 |
+| `Alt+L W` | 在网页中打开当前页面 |
 
-- 查看题目
-- 登录账号
-- 注销账号
-- 提交代码
-- 查看自己测评
-- 打卡
-- 题目离线查看
-- 查看最近一次评测
-- 查看、发布犇犇
-- 查看题解
-- 给题解点赞/踩
-- 比赛相关功能
-- 根据题目难度及来源随机跳题
+## C++ 默认模板（Allman 风格）
 
-## 开发中功能
+```cpp
+// @luogu pid=P1001
+// P1001 A+B Problem
 
-- 查看、发布讨论
+#include <iostream>
+using namespace std;
 
-## 如何贡献本项目
+int main()
+{
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+    
+    return 0;
+}
+```
 
-[CONTRIBUTING.md](https://github.com/yltx/vscode-luogu/blob/master/CONTRIBUTING.md)
+## 开发与打包
 
-## Others
-
-Luogu图标来自 [Luogu](https://www.luogu.com.cn/)，严禁商业使用
-
-UI图标来自：[Icons8](https://icons8.cn/) 与 [FontAwesome](https://fontawesome.com/)
-
-用户交流群：1141066631
-
-## LICENSE
-
-Follow [MIT](LICENSE) LICENSE.
-
-## 开发者
-
-- Himself65
-- 引领天下
-- YanWQmonad
-- FangZeLi
-- andyli
-- 蒟蒻水儿
-- [宝硕](https://baoshuo.ren)
-- 品小呈
-- MrPython
-- Enigma_Soul
-- px-poxiao
+```bash
+npm test
+npm run package
+```
