@@ -106,10 +106,12 @@ test('normalizeProblemData supports both new content and legacy fields', () => {
     description: 'old desc',
     inputFormat: 'old in',
     outputFormat: 'old out',
-    hint: 'old hint'
-  });
+    hint: 'old hint',
+    attachments: [{ id: 'bc4dxv7o', filename: 'data.zip', size: 2048 }]
+  }, { contestId: 42 });
   assert.equal(legacy.title, 'Mario');
   assert.equal(legacy.inputFormat, 'old in');
+  assert.equal(legacy.attachments[0].url, 'https://www.luogu.com.cn/problem/P1000/attachment/bc4dxv7o?contest=42');
 });
 
 test('normalizeTrainingDetail supports nested and flat problem entries', () => {
@@ -229,4 +231,8 @@ test('normalizeOutput and renderMarkdown behave cleanly', () => {
   assert.match(html, /<blockquote>/);
   assert.match(html, /<ul>\s*<li>项1<\/li>\s*<\/ul>/);
   assert.match(html, /class="tok-type">int<\/span>/);
+  const links = renderMarkdown('尝试 [P1001](/problem/P1001) 和 [帖子](/discuss/show/241461)\n\n:::anti-ai[hidden]\nignore\n:::');
+  assert.match(links, /href="#" data-open-pid="P1001"/);
+  assert.match(links, /href="https:\/\/www\.luogu\.com\.cn\/discuss\/show\/241461"/);
+  assert.doesNotMatch(links, /anti-ai|ignore/);
 });

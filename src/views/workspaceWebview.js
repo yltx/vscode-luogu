@@ -738,12 +738,16 @@ class WorkspaceWebview {
 
     return `
       <div class="header">
-        <div class="title-row">
-          <h1>${escapeHtml(p.pid)} ${escapeHtml(p.title)}</h1>
-          <span class="badge" style="background:${diff.color};color:${diff.textColor};">${escapeHtml(diff.name)}</span>
+        <div class="header-main">
+          <div class="header-left">
+            <div class="title-row">
+              <h1>${escapeHtml(p.pid)} ${escapeHtml(p.title)}</h1>
+              <span class="badge" style="background:${diff.color};color:${diff.textColor};">${escapeHtml(diff.name)}</span>
+            </div>
+            ${metaChips ? `<div class="chips">${metaChips}</div>` : ''}
+          </div>
+          ${tagsHtml}
         </div>
-        ${metaChips ? `<div class="chips">${metaChips}</div>` : ''}
-        ${tagsHtml}
       </div>
       <div class="toolbar">
         <button class="primary" data-action="createCode" title="Alt+L C">开始做题</button>
@@ -1000,6 +1004,8 @@ class WorkspaceWebview {
     }
     @keyframes lg-spin { to { transform: rotate(360deg); } }
     .header { border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 12px; margin-bottom: 14px; }
+    .header-main { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+    .header-left { flex: 1 1 260px; min-width: 0; }
     .title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     h1 { font-size: 1.45em; margin: 0; word-break: break-word; }
     .badge { font-size: 0.78em; padding: 2px 8px; border-radius: 999px; color: #fff; font-weight: 600; white-space: nowrap; }
@@ -1008,11 +1014,13 @@ class WorkspaceWebview {
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
     .chip { font-size: 0.82em; padding: 2px 8px; border-radius: 4px; background: var(--vscode-textCodeBlock-background); color: var(--vscode-descriptionForeground); }
     .diff-pill { font-size: 0.78em; padding: 2px 8px; border-radius: 4px; color: #fff; font-weight: 600; display: inline-block; white-space: nowrap; }
-    .tag-pill { font-size: 0.76em; padding: 1px 7px; border-radius: 3px; color: #fff; display: inline-block; white-space: nowrap; cursor: pointer; }
+    .tag-pill { font-size: 0.88em; padding: 3px 10px; border-radius: 4px; color: #fff; font-weight: 500; display: inline-block; white-space: nowrap; cursor: pointer; }
     .tag-pill:hover { opacity: 0.85; }
     .row-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-    .tags-box { margin-top: 8px; font-size: 0.86em; color: var(--vscode-descriptionForeground); }
-    .tags-box summary { cursor: pointer; }
+    .row-tags .tag-pill { font-size: 0.78em; padding: 1px 7px; }
+    .tags-box { margin-top: 2px; font-size: 0.95em; color: var(--vscode-descriptionForeground); text-align: right; max-width: 100%; }
+    .tags-box summary { cursor: pointer; font-weight: 500; user-select: none; }
+    .tags-box .chips { justify-content: flex-end; margin-top: 8px; gap: 6px; }
     .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
     button {
       cursor: pointer;
@@ -1137,7 +1145,8 @@ class WorkspaceWebview {
     });
 
     document.querySelectorAll('[data-open-pid]').forEach((el) => {
-      el.addEventListener('click', () => {
+      el.addEventListener('click', (e) => {
+        e.preventDefault();
         vscode.postMessage({ type: 'openProblem', pid: el.getAttribute('data-open-pid') });
       });
     });

@@ -62,10 +62,15 @@ function renderInlineMarkdown(text) {
         : full;
     }
   );
-  // Links
-  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) =>
-    stash(`<a href="${url}">${label}</a>`)
-  );
+  // Links (absolute http/https and Luogu relative paths)
+  out = out.replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g, (_m, label, url) => {
+    const probMatch = url.match(/^\/problem\/([A-Za-z0-9_]+)(?:[?#].*)?$/i);
+    if (probMatch && !/^(list|solution|mine)$/i.test(probMatch[1])) {
+      return stash(`<a href="#" data-open-pid="${escapeHtml(probMatch[1])}">${label}</a>`);
+    }
+    const resolved = url.startsWith('/') ? `${BASE_URL}${url}` : url;
+    return stash(`<a href="${resolved}">${label}</a>`);
+  });
   // Strikethrough
   out = out.replace(/~~([^~]+)~~/g, '<del>$1</del>');
   // Bold & italic
@@ -147,8 +152,14 @@ function splitTableRow(line) {
     .map((cell) => cell.trim());
 }
 
+function stripAntiAiDirectives(markdown) {
+  return String(markdown || '')
+    .replace(/:::anti-ai\[[^\]]*\][\s\S]*?:::/gi, '')
+    .replace(/:::anti-ai\s*[\s\S]*?:::/gi, '');
+}
+
 function renderMarkdown(markdown) {
-  const src = String(markdown || '').replace(/\r\n/g, '\n');
+  const src = stripAntiAiDirectives(markdown).replace(/\r\n/g, '\n');
   if (!src.trim()) {
     return '';
   }

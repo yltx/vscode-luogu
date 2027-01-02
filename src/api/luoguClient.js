@@ -278,7 +278,7 @@ function normalizeProblemData(rawProblem, extra = {}) {
             ? String(a.downloadLink).startsWith('http')
               ? a.downloadLink
               : `${BASE_URL}${a.downloadLink}`
-            : `${BASE_URL}/fe/api/problem/downloadAttachment/${a.id}`
+            : `${BASE_URL}/problem/${encodeURIComponent(pid)}/attachment/${encodeURIComponent(a.id)}${contestId ? `?contest=${encodeURIComponent(contestId)}` : ''}`
         }))
     : [];
 
