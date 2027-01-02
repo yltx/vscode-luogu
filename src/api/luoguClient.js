@@ -56,9 +56,23 @@ const RECORD_STATUSES = {
   14: { code: 'Unaccepted', label: '未通过', color: '#e74c3c' }
 };
 
+const TAG_TYPE_COLORS = {
+  1: '#52c41a', // 区域 Region
+  2: '#2949b4', // 算法 Algorithm
+  3: '#13c2c2', // 来源 Origin
+  4: '#3498db', // 时间 Time
+  5: '#f39c11', // 特殊题目 SpecialProblem
+  6: '#7f8c8d'  // 其他 Others
+};
+
+function getTagTypeColor(typeId) {
+  return TAG_TYPE_COLORS[Number(typeId)] || '#2949b4';
+}
+
 function getDifficultyInfo(difficultyId) {
   const num = Number(difficultyId);
-  return DIFFICULTIES.find((d) => d.id === num) || DIFFICULTIES[0];
+  const found = DIFFICULTIES.find((d) => d.id === num) || DIFFICULTIES[0];
+  return { ...found, textColor: found.id === 3 ? '#222222' : '#ffffff' };
 }
 
 function getRecordStatusInfo(statusId) {
@@ -759,6 +773,8 @@ module.exports = {
   PROBLEM_TYPES,
   LANGUAGES,
   RECORD_STATUSES,
+  TAG_TYPE_COLORS,
+  getTagTypeColor,
   getDifficultyInfo,
   getRecordStatusInfo,
   normalizeCookie,

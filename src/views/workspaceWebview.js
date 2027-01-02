@@ -7,6 +7,7 @@ const {
   DIFFICULTIES,
   PROBLEM_TYPES,
   getDifficultyInfo,
+  getTagTypeColor,
   getRecordStatusInfo,
   formatMemoryKb,
   isTerminalRecordStatus,
@@ -62,6 +63,7 @@ class WorkspaceWebview {
     this._currentFilters = { type: '', difficulty: '', tag: '', keyword: '', page: 1 };
     this._currentTrainingFilters = { type: 'official', keyword: '', page: 1 };
     this._trainingCategories = [];
+    this._showListTags = false;
     this._sequence = { title: '', items: [] };
     this._tags = [];
   }
@@ -165,6 +167,24 @@ class WorkspaceWebview {
       case 'refreshSubmission':
         if (this._handlers.onRefreshSubmission) {
           await this._handlers.onRefreshSubmission();
+        }
+        return;
+      case 'filterByTag':
+        if (msg.tagId !== undefined && this._handlers.onOpenProblemList) {
+          await this._handlers.onOpenProblemList({
+            type: '',
+            difficulty: '',
+            tag: String(msg.tagId),
+            keyword: '',
+            page: 1
+          });
+        }
+        return;
+      case 'toggleListTags':
+        this._showListTags = !this._showListTags;
+        if (this._currentView && this._currentView.kind === 'problemList') {
+          this._ensurePanel(this._currentView.title);
+          this._panel.webview.html = this._renderPage(this._currentView);
         }
         return;
       case 'searchProblemList':
@@ -462,15 +482,33 @@ class WorkspaceWebview {
         )
         .join('');
 
+    const tagMap = new Map(this._tags.map((t) => [Number(t.id), t]));
+    const renderTagPills = (tagIds) =>
+      (tagIds || [])
+        .map((id) => {
+          const info = tagMap.get(Number(id));
+          const name = info ? info.name : `#${id}`;
+          const color = getTagTypeColor(info?.type);
+          return `<span class="tag-pill" style="background:${color};" data-filter-tag="${escapeHtml(id)}" title="点击按标签筛选题库">${escapeHtml(name)}</span>`;
+        })
+        .join('');
+
     const rows = (listData.result || [])
       .map((item) => {
         const diff = getDifficultyInfo(item.difficulty);
         const rate = formatAcRate(item.totalAccepted, item.totalSubmit);
+        const rowTags =
+          this._showListTags && Array.isArray(item.tags) && item.tags.length
+            ? `<div class="row-tags">${renderTagPills(item.tags)}</div>`
+            : '';
         return `
           <tr class="clickable-row" data-open-pid="${escapeHtml(item.pid)}">
             <td class="pid-cell">${escapeHtml(item.pid)}</td>
-            <td class="title-cell">${escapeHtml(item.name || item.title || item.pid)}</td>
-            <td class="nowrap-cell"><span class="diff-pill" style="background:${diff.color};">${escapeHtml(diff.name)}</span></td>
+            <td class="title-cell">
+              <div>${escapeHtml(item.name || item.title || item.pid)}</div>
+              ${rowTags}
+            </td>
+            <td class="nowrap-cell"><span class="diff-pill" style="background:${diff.color};color:${diff.textColor};">${escapeHtml(diff.name)}</span></td>
             <td class="rate-cell">${rate}</td>
           </tr>
         `;
@@ -485,6 +523,7 @@ class WorkspaceWebview {
         <input id="pl-keyword" type="text" placeholder="搜索题号或关键词..." value="${escapeHtml(filters.keyword)}">
         <button class="primary" id="pl-search">筛选</button>
         <button id="pl-reset">重置</button>
+        <button data-action="toggleListTags">${this._showListTags ? '隐藏标签' : '显示标签'}</button>
       </section>
       <div class="list-meta">共 <strong>${total}</strong> 题 · 第 <strong>${page}</strong> / ${totalPages} 页（点击行原地打开）</div>
       <div class="table-wrap">
@@ -587,7 +626,7 @@ class WorkspaceWebview {
           <tr class="clickable-row" data-open-pid="${escapeHtml(item.pid)}">
             <td class="pid-cell">${escapeHtml(item.pid)}</td>
             <td class="title-cell">${escapeHtml(item.name)}</td>
-            <td class="nowrap-cell"><span class="diff-pill" style="background:${diff.color};">${escapeHtml(diff.name)}</span></td>
+            <td class="nowrap-cell"><span class="diff-pill" style="background:${diff.color};color:${diff.textColor};">${escapeHtml(diff.name)}</span></td>
             <td class="rate-cell">${rate}</td>
           </tr>
         `;
@@ -622,20 +661,26 @@ class WorkspaceWebview {
   _renderProblemBody(p) {
     const diff = getDifficultyInfo(p.difficulty);
     const showTagsOpen = vscode.workspace.getConfiguration('lg').get('showProblemTags', false);
-    const tagMap = new Map(this._tags.map((t) => [Number(t.id), t.name]));
+    const tagMap = new Map(this._tags.map((t) => [Number(t.id), t]));
     const tagChips = (p.tags || [])
-      .map((id) => tagMap.get(Number(id)) || `#${id}`)
-      .map((name) => `<span class="chip">${escapeHtml(name)}</span>`)
+      .map((id) => {
+        const info = tagMap.get(Number(id));
+        const name = info ? info.name : `#${id}`;
+        const color = getTagTypeColor(info?.type);
+        return `<span class="tag-pill" style="background:${color};" data-filter-tag="${escapeHtml(id)}" title="点击按「${escapeHtml(name)}」筛选题库">${escapeHtml(name)}</span>`;
+      })
       .join('');
 
     const tagsHtml = tagChips
       ? `<details class="tags-box" ${showTagsOpen ? 'open' : ''}>
-          <summary>算法标签（${(p.tags || []).length}）</summary>
+          <summary>算法与题目标签（${(p.tags || []).length}）</summary>
           <div class="chips">${tagChips}</div>
         </details>`
       : '';
 
+    const typeLabel = PROBLEM_TYPES.find((t) => t.id === p.type)?.name || '';
     const metaChips = [
+      typeLabel ? `<span class="chip">题库: ${escapeHtml(typeLabel)}</span>` : '',
       p.timeLimit ? `<span class="chip">时间限制: ${escapeHtml(p.timeLimit)}</span>` : '',
       p.memoryLimit ? `<span class="chip">内存限制: ${escapeHtml(p.memoryLimit)}</span>` : '',
       p.totalSubmit
@@ -695,7 +740,7 @@ class WorkspaceWebview {
       <div class="header">
         <div class="title-row">
           <h1>${escapeHtml(p.pid)} ${escapeHtml(p.title)}</h1>
-          <span class="badge" style="background:${diff.color};">${escapeHtml(diff.name)}</span>
+          <span class="badge" style="background:${diff.color};color:${diff.textColor};">${escapeHtml(diff.name)}</span>
         </div>
         ${metaChips ? `<div class="chips">${metaChips}</div>` : ''}
         ${tagsHtml}
@@ -963,6 +1008,9 @@ class WorkspaceWebview {
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
     .chip { font-size: 0.82em; padding: 2px 8px; border-radius: 4px; background: var(--vscode-textCodeBlock-background); color: var(--vscode-descriptionForeground); }
     .diff-pill { font-size: 0.78em; padding: 2px 8px; border-radius: 4px; color: #fff; font-weight: 600; display: inline-block; white-space: nowrap; }
+    .tag-pill { font-size: 0.76em; padding: 1px 7px; border-radius: 3px; color: #fff; display: inline-block; white-space: nowrap; cursor: pointer; }
+    .tag-pill:hover { opacity: 0.85; }
+    .row-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
     .tags-box { margin-top: 8px; font-size: 0.86em; color: var(--vscode-descriptionForeground); }
     .tags-box summary { cursor: pointer; }
     .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
@@ -1078,6 +1126,13 @@ class WorkspaceWebview {
     document.querySelectorAll('[data-nav]').forEach((btn) => {
       btn.addEventListener('click', () => {
         vscode.postMessage({ type: 'navTab', tab: btn.getAttribute('data-nav') });
+      });
+    });
+
+    document.querySelectorAll('[data-filter-tag]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        vscode.postMessage({ type: 'filterByTag', tagId: el.getAttribute('data-filter-tag') });
       });
     });
 

@@ -11,6 +11,8 @@ const {
   normalizeProblemData,
   normalizeTrainingDetail,
   normalizeTrainingListData,
+  getDifficultyInfo,
+  getTagTypeColor,
   isTerminalRecordStatus,
   extractRecordSubtasks
 } = require('../src/api/luoguClient');
@@ -150,6 +152,15 @@ test('normalizeTrainingListData handles categories and acCounts map vs empty arr
   );
   assert.equal(loggedIn.page, 2);
   assert.equal(loggedIn.acCounts['100'], 13);
+});
+
+test('getDifficultyInfo and getTagTypeColor provide Luogu palette and contrast', () => {
+  const yellow = getDifficultyInfo(3);
+  assert.equal(yellow.name, '普及/提高-');
+  assert.equal(yellow.textColor, '#222222');
+  assert.equal(getDifficultyInfo(1).textColor, '#ffffff');
+  assert.equal(getTagTypeColor(2), '#2949b4');
+  assert.equal(getTagTypeColor(3), '#13c2c2');
 });
 
 test('record status and subtasks extraction work for array and map shapes', () => {
