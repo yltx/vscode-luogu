@@ -636,7 +636,6 @@ class WorkspaceWebview {
       : '';
 
     const metaChips = [
-      `<span class="diff-pill" style="background:${diff.color};">${escapeHtml(diff.name)}</span>`,
       p.timeLimit ? `<span class="chip">时间限制: ${escapeHtml(p.timeLimit)}</span>` : '',
       p.memoryLimit ? `<span class="chip">内存限制: ${escapeHtml(p.memoryLimit)}</span>` : '',
       p.totalSubmit
@@ -653,21 +652,21 @@ class WorkspaceWebview {
 
     const samplesHtml = p.samples.length
       ? `<section class="samples">
-          <h2>输入输出样例</h2>
+          <h2>样例快捷复制</h2>
           ${p.samples
             .map(
               (s, idx) => `
             <div class="sample-card">
               <div class="sample-col">
                 <div class="sample-head">
-                  <span>输入样例 #${idx + 1}</span>
+                  <span>输入样例 ${idx + 1}</span>
                   <button class="copy-btn" data-copy-id="in-${idx}">复制</button>
                 </div>
                 <pre id="in-${idx}">${escapeHtml(s.input)}</pre>
               </div>
               <div class="sample-col">
                 <div class="sample-head">
-                  <span>输出样例 #${idx + 1}</span>
+                  <span>输出样例 ${idx + 1}</span>
                   <button class="copy-btn" data-copy-id="out-${idx}">复制</button>
                 </div>
                 <pre id="out-${idx}">${escapeHtml(s.output)}</pre>
@@ -694,26 +693,28 @@ class WorkspaceWebview {
 
     return `
       <div class="header">
-        <h1>${escapeHtml(p.pid)} ${escapeHtml(p.title)}</h1>
-        <div class="chips">${metaChips}</div>
+        <div class="title-row">
+          <h1>${escapeHtml(p.pid)} ${escapeHtml(p.title)}</h1>
+          <span class="badge" style="background:${diff.color};">${escapeHtml(diff.name)}</span>
+        </div>
+        ${metaChips ? `<div class="chips">${metaChips}</div>` : ''}
         ${tagsHtml}
       </div>
       <div class="toolbar">
         <button class="primary" data-action="createCode" title="Alt+L C">开始做题</button>
         <button data-action="localTest" title="Alt+L T">本地测试样例</button>
         <button class="primary" data-action="submitCode" title="Alt+L Enter">提交代码</button>
-        <button data-action="openSolutions" title="Alt+L X">查看题解</button>
-        <button data-action="prevProblem" title="Alt+L [">上一题</button>
-        <button data-action="nextProblem" title="Alt+L ]">下一题</button>
         <button data-action="switchProblem" title="Alt+L S">切换题目</button>
+        <button data-action="openSolutions" title="Alt+L X">查看题解</button>
+        <button data-action="openExternal" title="Alt+L W">网页打开</button>
       </div>
       ${section('题目背景', p.background)}
       ${section('题目描述', p.description)}
       ${section('输入格式', p.inputFormat)}
       ${section('输出格式', p.outputFormat)}
-      ${samplesHtml}
       ${section('说明 / 提示', p.hint)}
       ${attachHtml}
+      ${samplesHtml}
     `;
   }
 
@@ -954,7 +955,9 @@ class WorkspaceWebview {
     }
     @keyframes lg-spin { to { transform: rotate(360deg); } }
     .header { border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 12px; margin-bottom: 14px; }
-    h1 { font-size: 1.35em; margin: 0 0 6px; word-break: break-word; }
+    .title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    h1 { font-size: 1.45em; margin: 0; word-break: break-word; }
+    .badge { font-size: 0.78em; padding: 2px 8px; border-radius: 999px; color: #fff; font-weight: 600; white-space: nowrap; }
     h2 { font-size: 1.1em; margin-top: 18px; border-left: 3px solid var(--vscode-textLink-foreground); padding-left: 8px; }
     h3 { font-size: 1em; margin-top: 16px; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }

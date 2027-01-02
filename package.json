@@ -4,7 +4,7 @@
   "description": "Lightweight VS Code extension for Luogu (洛谷): single-panel in-place browsing for problem list, trainings, problems & solutions, full Alt+L keyboard workflow, local sample testing, and v4 judge submission.",
   "icon": "media/icon.png",
   "publisher": "lindane-owo",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
