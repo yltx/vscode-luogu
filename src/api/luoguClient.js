@@ -436,6 +436,28 @@ function extractRecordSubtasks(record) {
   };
 }
 
+function normalizeTrainingListData(data, fallbackType = 'official', fallbackPage = 1) {
+  const safe = data && typeof data === 'object' ? data : {};
+  const trainings = safe.trainings && typeof safe.trainings === 'object' ? safe.trainings : {};
+  const rawCategories = Array.isArray(safe.categories) ? safe.categories : [];
+  const rawAcCounts = safe.acCounts;
+  const acCounts =
+    rawAcCounts && !Array.isArray(rawAcCounts) && typeof rawAcCounts === 'object' ? rawAcCounts : {};
+  return {
+    count: Number(trainings.count || 0),
+    perPage: Number(trainings.perPage || 20),
+    result: Array.isArray(trainings.result) ? trainings.result : [],
+    page: Math.max(1, Number(fallbackPage) || 1),
+    type: String(safe.type || fallbackType || 'official'),
+    categories: rawCategories,
+    acCounts
+  };
+}
+
+function isTimeoutError(err) {
+  return Boolean(err && (err.name === 'TimeoutError' || err.name === 'AbortError'));
+}
+
 class LuoguClient {
   constructor(getCookie) {
     this._getCookie = typeof getCookie === 'function' ? getCookie : async () => '';
@@ -463,7 +485,15 @@ class LuoguClient {
       'x-lentille-request': 'content-only',
       'X-Luogu-Type': 'content-only'
     });
-    const res = await fetch(url, { headers });
+    let res;
+    try {
+      res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+    } catch (err) {
+      if (isTimeoutError(err)) {
+        throw new Error('请求洛谷超时，请检查网络或代理后重试。');
+      }
+      throw err;
+    }
     const ct = res.headers.get('content-type') || '';
     const text = await res.text();
     const parsed = parseLuoguResponse(text, ct);
@@ -506,7 +536,15 @@ class LuoguClient {
     }
     const url = `${BASE_URL}${pagePath}`;
     const headers = await this._buildHeaders({ Accept: 'text/html,*/*' });
-    const res = await fetch(url, { headers });
+    let res;
+    try {
+      res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+    } catch (err) {
+      if (isTimeoutError(err)) {
+        throw new Error('请求洛谷超时，请检查网络或代理后重试。');
+      }
+      throw err;
+    }
     const text = await res.text();
     const m = text.match(/<meta\s+name=["']csrf-token["']\s+content=["']([^"']+)["']/i);
     if (!m) {
@@ -573,14 +611,7 @@ class LuoguClient {
     params.set('keyword', String(keyword || '').trim());
     params.set('_contentOnly', '1');
     const parsed = await this._getContentOnly(`/training/list?${params.toString()}`);
-    const trainings = parsed.data?.trainings || {};
-    return {
-      count: Number(trainings.count || 0),
-      perPage: Number(trainings.perPage || 20),
-      result: Array.isArray(trainings.result) ? trainings.result : [],
-      page: Math.max(1, Number(page) || 1),
-      type: String(type || 'official')
-    };
+    return normalizeTrainingListData(parsed.data, type, page);
   }
 
   async getTrainingDetail(trainingId) {
@@ -627,11 +658,20 @@ class LuoguClient {
       Referer: `${BASE_URL}/problem/${encodeURIComponent(pid)}${query}`
     });
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body)
-    });
+    let res;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30000)
+      });
+    } catch (err) {
+      if (isTimeoutError(err)) {
+        throw new Error('请求洛谷超时，请检查网络或代理后重试。');
+      }
+      throw err;
+    }
     const text = await res.text();
     let json = null;
     try {
@@ -728,6 +768,7 @@ module.exports = {
   formatTimeMs,
   normalizeProblemData,
   normalizeTrainingDetail,
+  normalizeTrainingListData,
   isTerminalRecordStatus,
   extractRecordSubtasks,
   LuoguClient

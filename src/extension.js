@@ -20,7 +20,6 @@ const {
 } = require('./workspace/codeHelper');
 const { runLocalTests } = require('./runner/localTester');
 const { WorkspaceWebview } = require('./views/workspaceWebview');
-const { SubmissionWebview } = require('./views/submissionWebview');
 const { TrainingsTreeProvider, HistoryTreeProvider } = require('./views/luoguTreeProvider');
 
 function getDefaultLanguage() {
@@ -102,10 +101,19 @@ function activate(context) {
 
   let lastRid = null;
   let lastSubmissionCtx = null;
+  let lastFailedAction = null;
 
-  const submissionWebview = new SubmissionWebview({
-    onRefresh: () => refreshLastSubmission()
-  });
+  const runViewAction = async (loadingText, actionFn) => {
+    lastFailedAction = () => runViewAction(loadingText, actionFn);
+    workspaceWebview.showLoading(loadingText);
+    try {
+      await actionFn();
+      lastFailedAction = null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      workspaceWebview.showError(msg, { canRetry: true });
+    }
+  };
 
   const ensureTagsLoaded = async () => {
     try {
@@ -118,39 +126,35 @@ function activate(context) {
 
   const openProblemList = async (filters = null) => {
     const nextFilters = filters || workspaceWebview.currentFilters;
-    await ensureTagsLoaded();
-    const data = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: '正在加载洛谷题库...' },
-      () => client.getProblemList(nextFilters)
-    );
-    workspaceWebview.showProblemList(data, nextFilters);
+    await runViewAction('正在加载洛谷题库...', async () => {
+      await ensureTagsLoaded();
+      const data = await client.getProblemList(nextFilters);
+      workspaceWebview.showProblemList(data, nextFilters);
+    });
   };
 
   const openTrainingList = async (filters = null) => {
     const nextFilters = filters || workspaceWebview.currentTrainingFilters;
-    const data = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: '正在加载洛谷题单...' },
-      () => client.getTrainingList(nextFilters)
-    );
-    workspaceWebview.showTrainingList(data, nextFilters);
+    await runViewAction('正在加载洛谷题单广场...', async () => {
+      const data = await client.getTrainingList(nextFilters);
+      workspaceWebview.showTrainingList(data, nextFilters);
+    });
   };
 
   const openTrainingDetail = async (trainingId) => {
-    const detail = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `正在加载题单 #${trainingId}...` },
-      () => client.getTrainingDetail(trainingId)
-    );
-    workspaceWebview.showTrainingDetail(detail);
+    await runViewAction(`正在加载题单 #${trainingId}...`, async () => {
+      const detail = await client.getTrainingDetail(trainingId);
+      workspaceWebview.showTrainingDetail(detail);
+    });
   };
 
   const openProblem = async (pid, contestId = null) => {
-    await ensureTagsLoaded();
-    const detail = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `正在加载题目 ${pid}...` },
-      () => client.getProblemDetail(pid, contestId)
-    );
-    workspaceWebview.showProblem(detail);
-    await historyProvider.addEntry(detail);
+    await runViewAction(`正在加载题目 ${pid}...`, async () => {
+      await ensureTagsLoaded();
+      const detail = await client.getProblemDetail(pid, contestId);
+      workspaceWebview.showProblem(detail);
+      await historyProvider.addEntry(detail);
+    });
   };
 
   const openSolutions = async (pid = null, page = 1) => {
@@ -165,11 +169,10 @@ function activate(context) {
         return;
       }
     }
-    const data = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `正在加载 ${targetPid} 题解...` },
-      () => client.getSolutions(targetPid, page)
-    );
-    workspaceWebview.showSolutions(data);
+    await runViewAction(`正在加载 ${targetPid} 题解...`, async () => {
+      const data = await client.getSolutions(targetPid, page);
+      workspaceWebview.showSolutions(data);
+    });
   };
 
   const stepProblem = async (delta) => {
@@ -326,12 +329,12 @@ function activate(context) {
         title: activeProb && activeProb.pid === pid ? `${pid} ${activeProb.title}` : pid,
         language: langName
       };
-      submissionWebview.show({ id: rid, status: 0 }, { ...lastSubmissionCtx, timedOut: false });
+      workspaceWebview.showSubmission({ id: rid, status: 0 }, { ...lastSubmissionCtx, timedOut: false });
 
       const finalRecord = await client.pollRecord(
         rid,
         (latest) => {
-          submissionWebview.show(latest, { ...lastSubmissionCtx, timedOut: false });
+          workspaceWebview.showSubmission(latest, { ...lastSubmissionCtx, timedOut: false }, { replace: true });
         },
         { shouldStop: () => lastRid !== rid }
       );
@@ -339,10 +342,11 @@ function activate(context) {
         return;
       }
       if (!finalRecord || !isTerminalRecordStatus(finalRecord.status)) {
-        submissionWebview.show(finalRecord || { id: rid, status: 0 }, {
-          ...lastSubmissionCtx,
-          timedOut: true
-        });
+        workspaceWebview.showSubmission(
+          finalRecord || { id: rid, status: 0 },
+          { ...lastSubmissionCtx, timedOut: true },
+          { replace: true }
+        );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -356,11 +360,8 @@ function activate(context) {
       return;
     }
     try {
-      const record = await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: `正在刷新评测 #${lastRid}...` },
-        () => client.getRecord(lastRid)
-      );
-      submissionWebview.show(record, { ...(lastSubmissionCtx || { rid: lastRid }), timedOut: false });
+      const record = await client.getRecord(lastRid);
+      workspaceWebview.showSubmission(record, { ...(lastSubmissionCtx || { rid: lastRid }), timedOut: false }, { replace: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       vscode.window.showErrorMessage(`获取评测记录失败：${msg}`);
@@ -377,7 +378,13 @@ function activate(context) {
     onLocalTest: handleLocalTest,
     onSubmitCode: handleSubmit,
     onStepProblem: stepProblem,
-    onSwitchProblem: switchProblem
+    onSwitchProblem: switchProblem,
+    onRetryLast: async () => {
+      if (typeof lastFailedAction === 'function') {
+        await lastFailedAction();
+      }
+    },
+    onRefreshSubmission: refreshLastSubmission
   });
 
   const promptOpenProblemOrTraining = async () => {

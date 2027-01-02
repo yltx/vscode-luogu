@@ -10,6 +10,7 @@ const {
   parseProblemInput,
   normalizeProblemData,
   normalizeTrainingDetail,
+  normalizeTrainingListData,
   isTerminalRecordStatus,
   extractRecordSubtasks
 } = require('../src/api/luoguClient');
@@ -121,6 +122,34 @@ test('normalizeTrainingDetail supports nested and flat problem entries', () => {
   assert.equal(detail.problems.length, 2);
   assert.equal(detail.problems[0].pid, 'B2002');
   assert.equal(detail.problems[1].pid, 'P1001');
+});
+
+test('normalizeTrainingListData handles categories and acCounts map vs empty array', () => {
+  const loggedOut = normalizeTrainingListData(
+    {
+      type: 'srqc-jc',
+      categories: [{ key: 'srqc-jc', name: '深入浅出基础篇' }],
+      acCounts: [],
+      trainings: { count: 1, perPage: 20, result: [{ id: 100, name: '入门1', problemCount: 15 }] }
+    },
+    'official',
+    1
+  );
+  assert.equal(loggedOut.type, 'srqc-jc');
+  assert.equal(loggedOut.categories.length, 1);
+  assert.deepEqual(loggedOut.acCounts, {});
+
+  const loggedIn = normalizeTrainingListData(
+    {
+      type: 'srqc-jc',
+      acCounts: { '100': 13 },
+      trainings: { count: 1, perPage: 20, result: [{ id: 100, name: '入门1', problemCount: 15 }] }
+    },
+    'official',
+    2
+  );
+  assert.equal(loggedIn.page, 2);
+  assert.equal(loggedIn.acCounts['100'], 13);
 });
 
 test('record status and subtasks extraction work for array and map shapes', () => {

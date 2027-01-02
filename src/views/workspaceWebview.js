@@ -6,7 +6,11 @@ const {
   BASE_URL,
   DIFFICULTIES,
   PROBLEM_TYPES,
-  getDifficultyInfo
+  getDifficultyInfo,
+  getRecordStatusInfo,
+  formatMemoryKb,
+  isTerminalRecordStatus,
+  extractRecordSubtasks
 } = require('../api/luoguClient');
 const { escapeHtml, renderMarkdown } = require('./markdownRenderer');
 
@@ -50,11 +54,14 @@ class WorkspaceWebview {
   constructor(handlers = {}) {
     this._handlers = handlers || {};
     this._panel = null;
-    this._currentView = null; // { kind, title, url, payload }
+    this._currentView = null; // Real view only (never loading/error)
+    this._displayKind = null; // 'loading' | 'error' | real kind
     this._historyStack = [];
     this._currentProblem = null;
+    this._lastSubmission = null; // { record, ctx }
     this._currentFilters = { type: '', difficulty: '', tag: '', keyword: '', page: 1 };
     this._currentTrainingFilters = { type: 'official', keyword: '', page: 1 };
+    this._trainingCategories = [];
     this._sequence = { title: '', items: [] };
     this._tags = [];
   }
@@ -137,15 +144,27 @@ class WorkspaceWebview {
       case 'goBack':
         this.goBack();
         return;
+      case 'retryLast':
+        if (this._handlers.onRetryLast) {
+          await this._handlers.onRetryLast();
+        }
+        return;
       case 'navTab':
         if (msg.tab === 'problemList' && this._handlers.onOpenProblemList) {
           await this._handlers.onOpenProblemList(this._currentFilters);
         } else if (msg.tab === 'trainingList' && this._handlers.onOpenTrainingList) {
           await this._handlers.onOpenTrainingList(this._currentTrainingFilters);
         } else if (msg.tab === 'problem' && this._currentProblem && this._handlers.onOpenProblem) {
-          await this._handlers.onOpenProblem(this._currentProblem.pid, this._currentProblem.contestId, { skipPush: false });
+          await this._handlers.onOpenProblem(this._currentProblem.pid, this._currentProblem.contestId);
         } else if (msg.tab === 'solution' && this._currentProblem && this._handlers.onOpenSolutions) {
           await this._handlers.onOpenSolutions(this._currentProblem.pid, 1);
+        } else if (msg.tab === 'submission' && this._lastSubmission) {
+          this.showSubmission(this._lastSubmission.record, this._lastSubmission.ctx);
+        }
+        return;
+      case 'refreshSubmission':
+        if (this._handlers.onRefreshSubmission) {
+          await this._handlers.onRefreshSubmission();
         }
         return;
       case 'searchProblemList':
@@ -244,11 +263,43 @@ class WorkspaceWebview {
       }
     }
     this._currentView = nextView;
+    this._displayKind = nextView.kind;
     this._ensurePanel(nextView.title);
     this._panel.webview.html = this._renderPage(nextView);
   }
 
+  showLoading(message = '正在加载...') {
+    const title = this._currentView ? this._currentView.title : '洛谷 (Luogu)';
+    this._displayKind = 'loading';
+    this._ensurePanel(title);
+    this._panel.webview.html = this._renderPage({
+      kind: 'loading',
+      title,
+      url: this._currentView?.url || BASE_URL,
+      payload: { message }
+    });
+  }
+
+  showError(message = '加载失败', { canRetry = true } = {}) {
+    const title = this._currentView ? this._currentView.title : '洛谷 (Luogu)';
+    this._displayKind = 'error';
+    this._ensurePanel(title);
+    this._panel.webview.html = this._renderPage({
+      kind: 'error',
+      title,
+      url: this._currentView?.url || BASE_URL,
+      payload: { message, canRetry }
+    });
+  }
+
   goBack() {
+    // If currently showing a transient loading/error overlay, restore the last real view first
+    if ((this._displayKind === 'loading' || this._displayKind === 'error') && this._currentView) {
+      this._displayKind = this._currentView.kind;
+      this._ensurePanel(this._currentView.title);
+      this._panel.webview.html = this._renderPage(this._currentView);
+      return true;
+    }
     if (this._historyStack.length === 0) {
       return false;
     }
@@ -257,6 +308,7 @@ class WorkspaceWebview {
       this._currentProblem = prev.payload;
     }
     this._currentView = prev;
+    this._displayKind = prev.kind;
     this._ensurePanel(prev.title);
     this._panel.webview.html = this._renderPage(prev);
     return true;
@@ -285,8 +337,12 @@ class WorkspaceWebview {
   }
 
   showTrainingList(listData, filters = {}, { replace = false } = {}) {
+    if (Array.isArray(listData.categories) && listData.categories.length > 0) {
+      this._trainingCategories = listData.categories;
+    }
+    const resolvedType = String(listData.type || filters.type || 'official');
     this._currentTrainingFilters = {
-      type: String(filters.type || listData.type || 'official'),
+      type: resolvedType,
       keyword: String(filters.keyword ?? ''),
       page: Math.max(1, Number(listData.page || filters.page) || 1)
     };
@@ -343,19 +399,42 @@ class WorkspaceWebview {
     );
   }
 
+  showSubmission(record, ctx = {}, { replace = false } = {}) {
+    const rid = ctx.rid || record?.id || '';
+    const mergedCtx = { ...ctx, rid };
+    this._lastSubmission = { record, ctx: mergedCtx };
+    const title = rid ? `洛谷评测 #${rid}` : '洛谷评测结果';
+    const url = rid ? `${BASE_URL}/record/${rid}` : BASE_URL;
+    this._navigate(
+      {
+        kind: 'submission',
+        key: String(rid || 'latest'),
+        title,
+        url,
+        payload: { record, ctx: mergedCtx }
+      },
+      { replace }
+    );
+  }
+
   _buildNavBar(kind) {
-    const backDisabled = this._historyStack.length === 0 ? 'disabled' : '';
+    const backDisabled =
+      this._historyStack.length === 0 && !(kind === 'loading' || kind === 'error')
+        ? 'disabled'
+        : '';
     const hasProblem = Boolean(this._currentProblem);
+    const hasSubmission = Boolean(this._lastSubmission);
     return `
       <nav class="top-nav">
         <button class="nav-btn" data-action="goBack" ${backDisabled} title="返回上一页 (Alt+L Backspace)">← 返回</button>
         <div class="nav-tabs">
           <button class="nav-tab ${kind === 'problemList' ? 'active' : ''}" data-nav="problemList">题库</button>
           <button class="nav-tab ${kind === 'trainingList' || kind === 'trainingDetail' ? 'active' : ''}" data-nav="trainingList">题单</button>
-          <button class="nav-tab ${kind === 'problem' ? 'active' : ''}" data-nav="problem" ${hasProblem ? '' : 'disabled'}>当前题目</button>
+          <button class="nav-tab ${kind === 'problem' ? 'active' : ''}" data-nav="problem" ${hasProblem ? '' : 'disabled'}>题目</button>
           <button class="nav-tab ${kind === 'solution' ? 'active' : ''}" data-nav="solution" ${hasProblem ? '' : 'disabled'}>题解</button>
+          <button class="nav-tab ${kind === 'submission' ? 'active' : ''}" data-nav="submission" ${hasSubmission ? '' : 'disabled'}>评测</button>
         </div>
-        <button class="nav-btn right" data-action="openExternal" title="在浏览器中打开 (Alt+L W)">网页打开</button>
+        <button class="nav-btn" data-action="openExternal" title="在浏览器中打开 (Alt+L W)">网页</button>
       </nav>
     `;
   }
@@ -391,7 +470,7 @@ class WorkspaceWebview {
           <tr class="clickable-row" data-open-pid="${escapeHtml(item.pid)}">
             <td class="pid-cell">${escapeHtml(item.pid)}</td>
             <td class="title-cell">${escapeHtml(item.name || item.title || item.pid)}</td>
-            <td><span class="diff-pill" style="background:${diff.color};">${escapeHtml(diff.name)}</span></td>
+            <td class="nowrap-cell"><span class="diff-pill" style="background:${diff.color};">${escapeHtml(diff.name)}</span></td>
             <td class="rate-cell">${rate}</td>
           </tr>
         `;
@@ -407,15 +486,17 @@ class WorkspaceWebview {
         <button class="primary" id="pl-search">筛选</button>
         <button id="pl-reset">重置</button>
       </section>
-      <div class="list-meta">共 <strong>${total}</strong> 题 &nbsp;·&nbsp; 第 <strong>${page}</strong> / ${totalPages} 页（点击行原地打开，不新开标签页）</div>
-      <table class="data-table">
-        <thead>
-          <tr><th>题号</th><th>题目名称</th><th>难度</th><th>通过率</th></tr>
-        </thead>
-        <tbody>
-          ${rows || '<tr><td colspan="4" class="empty">没有符合条件的题目</td></tr>'}
-        </tbody>
-      </table>
+      <div class="list-meta">共 <strong>${total}</strong> 题 · 第 <strong>${page}</strong> / ${totalPages} 页（点击行原地打开）</div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>题号</th><th>题目名称</th><th>难度</th><th>通过率</th></tr>
+          </thead>
+          <tbody>
+            ${rows || '<tr><td colspan="4" class="empty">没有符合条件的题目</td></tr>'}
+          </tbody>
+        </table>
+      </div>
       <div class="pager">
         <button id="pl-prev" ${page <= 1 ? 'disabled' : ''}>上一页</button>
         <span>${page} / ${totalPages}</span>
@@ -429,39 +510,66 @@ class WorkspaceWebview {
     const perPage = Number(listData.perPage || 20);
     const totalPages = Math.max(1, Math.ceil(total / perPage));
     const page = filters.page;
+    const acCounts =
+      listData.acCounts && !Array.isArray(listData.acCounts) && typeof listData.acCounts === 'object'
+        ? listData.acCounts
+        : {};
+    const hasAcCounts = Object.keys(acCounts).length > 0;
+
+    const categoryItems = this._trainingCategories.length
+      ? [...this._trainingCategories, { key: 'select', name: '用户分享' }]
+      : [
+          { key: 'official', name: '官方精选' },
+          { key: 'select', name: '用户分享' }
+        ];
+    const typeOpts = categoryItems
+      .map(
+        (c) =>
+          `<option value="${escapeHtml(c.key)}" ${filters.type === c.key ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+      )
+      .join('');
 
     const rows = (listData.result || [])
-      .map(
-        (t) => `
-        <tr class="clickable-row" data-open-training="${escapeHtml(t.id)}">
-          <td class="pid-cell">#${escapeHtml(t.id)}</td>
-          <td class="title-cell">${escapeHtml(t.name || t.title)}</td>
-          <td>${escapeHtml(t.provider?.name || '-')}</td>
-          <td class="rate-cell">${escapeHtml(t.problemCount ?? 0)} 题</td>
-          <td class="rate-cell">${formatCount(t.markCount)}</td>
-        </tr>
-      `
-      )
+      .map((t) => {
+        const count = Number(t.problemCount ?? 0);
+        let progressCell = `${count} 题`;
+        if (hasAcCounts) {
+          const ac = Math.max(0, Number(acCounts[t.id] ?? 0));
+          const pct = count > 0 ? Math.min(100, Math.round((ac / count) * 100)) : 0;
+          progressCell = `
+            <div class="progress-wrap">
+              <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+              <span class="progress-text">${ac} / ${count}</span>
+            </div>
+          `;
+        }
+        return `
+          <tr class="clickable-row" data-open-training="${escapeHtml(t.id)}">
+            <td class="pid-cell">${escapeHtml(t.id)}</td>
+            <td class="title-cell">${escapeHtml(t.name || t.title)}</td>
+            <td class="progress-cell">${progressCell}</td>
+          </tr>
+        `;
+      })
       .join('');
 
     return `
       <section class="filter-bar">
-        <select id="tl-type">
-          <option value="official" ${filters.type === 'official' ? 'selected' : ''}>官方精选</option>
-          <option value="select" ${filters.type === 'select' ? 'selected' : ''}>用户分享</option>
-        </select>
-        <input id="tl-keyword" type="text" placeholder="搜索题单关键词..." value="${escapeHtml(filters.keyword)}">
+        <select id="tl-type">${typeOpts}</select>
+        <input id="tl-keyword" type="text" placeholder="搜索题单名称或关键词..." value="${escapeHtml(filters.keyword)}">
         <button class="primary" id="tl-search">搜索</button>
       </section>
-      <div class="list-meta">共 <strong>${total}</strong> 个题单 &nbsp;·&nbsp; 第 <strong>${page}</strong> / ${totalPages} 页</div>
-      <table class="data-table">
-        <thead>
-          <tr><th>编号</th><th>题单名称</th><th>创建者</th><th>题数</th><th>收藏</th></tr>
-        </thead>
-        <tbody>
-          ${rows || '<tr><td colspan="5" class="empty">没有找到相关题单</td></tr>'}
-        </tbody>
-      </table>
+      <div class="list-meta">共 <strong>${total}</strong> 个题单 · 第 <strong>${page}</strong> / ${totalPages} 页（点击行原地打开）</div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>编号</th><th>名称</th><th>${hasAcCounts ? '完成度' : '题数'}</th></tr>
+          </thead>
+          <tbody>
+            ${rows || '<tr><td colspan="3" class="empty">没有找到相关题单</td></tr>'}
+          </tbody>
+        </table>
+      </div>
       <div class="pager">
         <button id="tl-prev" ${page <= 1 ? 'disabled' : ''}>上一页</button>
         <span>${page} / ${totalPages}</span>
@@ -479,7 +587,7 @@ class WorkspaceWebview {
           <tr class="clickable-row" data-open-pid="${escapeHtml(item.pid)}">
             <td class="pid-cell">${escapeHtml(item.pid)}</td>
             <td class="title-cell">${escapeHtml(item.name)}</td>
-            <td><span class="diff-pill" style="background:${diff.color};">${escapeHtml(diff.name)}</span></td>
+            <td class="nowrap-cell"><span class="diff-pill" style="background:${diff.color};">${escapeHtml(diff.name)}</span></td>
             <td class="rate-cell">${rate}</td>
           </tr>
         `;
@@ -498,14 +606,16 @@ class WorkspaceWebview {
       </div>
       ${t.description ? `<article class="content">${renderMarkdown(t.description)}</article>` : ''}
       <h2>题目列表</h2>
-      <table class="data-table">
-        <thead>
-          <tr><th>题号</th><th>题目名称</th><th>难度</th><th>通过率</th></tr>
-        </thead>
-        <tbody>
-          ${rows || '<tr><td colspan="4" class="empty">题单内暂无题目</td></tr>'}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>题号</th><th>题目名称</th><th>难度</th><th>通过率</th></tr>
+          </thead>
+          <tbody>
+            ${rows || '<tr><td colspan="4" class="empty">题单内暂无题目</td></tr>'}
+          </tbody>
+        </table>
+      </div>
     `;
   }
 
@@ -529,7 +639,9 @@ class WorkspaceWebview {
       `<span class="diff-pill" style="background:${diff.color};">${escapeHtml(diff.name)}</span>`,
       p.timeLimit ? `<span class="chip">时间限制: ${escapeHtml(p.timeLimit)}</span>` : '',
       p.memoryLimit ? `<span class="chip">内存限制: ${escapeHtml(p.memoryLimit)}</span>` : '',
-      p.totalSubmit ? `<span class="chip">通过 / 提交: ${formatCount(p.totalAccepted)} / ${formatCount(p.totalSubmit)} (${formatAcRate(p.totalAccepted, p.totalSubmit)})</span>` : ''
+      p.totalSubmit
+        ? `<span class="chip">通过 / 提交: ${formatCount(p.totalAccepted)} / ${formatCount(p.totalSubmit)} (${formatAcRate(p.totalAccepted, p.totalSubmit)})</span>`
+        : ''
     ]
       .filter(Boolean)
       .join('');
@@ -650,9 +762,101 @@ class WorkspaceWebview {
     `;
   }
 
+  _renderSubmissionBody({ record, ctx = {} }) {
+    const r = record || {};
+    const statusInfo = getRecordStatusInfo(r.status ?? 0);
+    const score = r.score !== undefined && r.score !== null ? r.score : '-';
+    const time = r.time !== undefined && r.time !== null ? `${r.time} ms` : '-';
+    const memory = r.memory !== undefined && r.memory !== null ? formatMemoryKb(r.memory) : '-';
+    const langLabel = ctx.language || (r.language !== undefined ? `lang=${r.language}` : '-');
+    const isPending = !isTerminalRecordStatus(r.status ?? 0);
+    const { subtasks, compileResult } = extractRecordSubtasks(r);
+
+    const noticeHtml =
+      ctx.timedOut && isPending
+        ? '<div class="notice">评测排队较久，已暂停自动轮询，请点击「刷新结果」获取最新状态。</div>'
+        : '';
+
+    const compileHtml =
+      compileResult && compileResult.message
+        ? `<section><h2>编译信息</h2><pre>${escapeHtml(compileResult.message)}</pre></section>`
+        : '';
+
+    const subtasksHtml = subtasks.length
+      ? subtasks
+          .map((st) => {
+            const stInfo = getRecordStatusInfo(st.status);
+            const caseRows = st.testcases
+              .map((tc) => {
+                const tcInfo = getRecordStatusInfo(tc.status);
+                return `<tr>
+                  <td class="nowrap-cell">#${escapeHtml(tc.id)}</td>
+                  <td class="nowrap-cell" style="color:${tcInfo.color};font-weight:600;">${escapeHtml(tcInfo.code)} (${escapeHtml(tcInfo.label)})</td>
+                  <td class="nowrap-cell">${escapeHtml(tc.score)}</td>
+                  <td class="nowrap-cell">${escapeHtml(tc.time)}</td>
+                  <td class="nowrap-cell">${escapeHtml(tc.memory)}</td>
+                  <td class="title-cell">${escapeHtml(tc.description)}</td>
+                </tr>`;
+              })
+              .join('');
+            return `
+              <section>
+                <h3>Subtask #${escapeHtml(st.id)} · <span style="color:${stInfo.color};">${escapeHtml(stInfo.code)}</span> · 得分: ${escapeHtml(st.score)}</h3>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>测试点</th><th>状态</th><th>得分</th><th>耗时</th><th>内存</th><th>说明</th></tr></thead>
+                    <tbody>${caseRows}</tbody>
+                  </table>
+                </div>
+              </section>
+            `;
+          })
+          .join('')
+      : '';
+
+    return `
+      <div class="header">
+        <h1>${escapeHtml(ctx.title || `评测 #${ctx.rid || ''}`)}</h1>
+        <div class="chips">
+          <span class="diff-pill" style="background:${statusInfo.color};">${escapeHtml(statusInfo.code)} · ${escapeHtml(statusInfo.label)}</span>
+          <span class="chip">得分: ${escapeHtml(score)}</span>
+          <span class="chip">耗时: ${escapeHtml(time)}</span>
+          <span class="chip">内存: ${escapeHtml(memory)}</span>
+          <span class="chip">语言: ${escapeHtml(langLabel)}</span>
+          <span class="chip">记录: #${escapeHtml(ctx.rid || '-')}</span>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button class="primary" data-action="refreshSubmission">刷新结果</button>
+        ${ctx.pid ? `<button data-open-pid="${escapeHtml(ctx.pid)}">← 返回题目 ${escapeHtml(ctx.pid)}</button>` : ''}
+      </div>
+      ${noticeHtml}
+      ${compileHtml}
+      ${subtasksHtml}
+    `;
+  }
+
   _renderPage(view) {
     let body = '';
-    if (view.kind === 'problemList') {
+    if (view.kind === 'loading') {
+      body = `
+        <div class="state-box">
+          <div class="spinner"></div>
+          <div>${escapeHtml(view.payload.message || '正在加载...')}</div>
+        </div>
+      `;
+    } else if (view.kind === 'error') {
+      body = `
+        <div class="state-box error-box">
+          <div class="error-title">加载失败</div>
+          <div class="error-msg">${escapeHtml(view.payload.message || '未知错误')}</div>
+          <div class="toolbar" style="justify-content:center;margin-top:12px;">
+            ${view.payload.canRetry ? '<button class="primary" data-action="retryLast">重试</button>' : ''}
+            <button data-action="goBack">← 返回上一页</button>
+          </div>
+        </div>
+      `;
+    } else if (view.kind === 'problemList') {
       body = this._renderProblemListBody(view.payload);
     } else if (view.kind === 'trainingList') {
       body = this._renderTrainingListBody(view.payload);
@@ -662,6 +866,8 @@ class WorkspaceWebview {
       body = this._renderProblemBody(view.payload);
     } else if (view.kind === 'solution') {
       body = this._renderSolutionsBody(view.payload);
+    } else if (view.kind === 'submission') {
+      body = this._renderSubmissionBody(view.payload);
     }
 
     const nonce = crypto.randomBytes(16).toString('base64');
@@ -677,11 +883,13 @@ class WorkspaceWebview {
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
   <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { max-width: 100%; overflow-x: hidden; }
     body {
       font-family: var(--vscode-font-family);
       color: var(--vscode-foreground);
       background: var(--vscode-editor-background);
-      padding: 0 18px 40px;
+      padding: 0 14px 36px;
       margin: 0;
       line-height: 1.6;
     }
@@ -691,22 +899,23 @@ class WorkspaceWebview {
       z-index: 10;
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 10px 0;
-      margin-bottom: 12px;
+      gap: 6px;
+      padding: 8px 0;
+      margin-bottom: 10px;
       background: var(--vscode-editor-background);
       border-bottom: 1px solid var(--vscode-panel-border);
       flex-wrap: wrap;
     }
-    .nav-tabs { display: flex; gap: 4px; flex: 1; }
+    .nav-tabs { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
     .nav-btn, .nav-tab {
       cursor: pointer;
       border: 1px solid var(--vscode-panel-border);
       border-radius: 4px;
-      padding: 4px 10px;
-      font-size: 0.86em;
+      padding: 3px 9px;
+      font-size: 0.84em;
       background: var(--vscode-button-secondaryBackground);
       color: var(--vscode-button-secondaryForeground);
+      white-space: nowrap;
     }
     .nav-tab.active {
       background: var(--vscode-button-background);
@@ -714,12 +923,43 @@ class WorkspaceWebview {
       border-color: transparent;
     }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .state-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 220px;
+      gap: 12px;
+      color: var(--vscode-descriptionForeground);
+      text-align: center;
+      padding: 24px 12px;
+    }
+    .error-box {
+      border: 1px solid var(--vscode-panel-border);
+      border-left: 3px solid #e74c3c;
+      border-radius: 6px;
+      background: var(--vscode-textCodeBlock-background);
+      margin-top: 24px;
+      min-height: auto;
+    }
+    .error-title { font-weight: 700; color: var(--vscode-errorForeground, #e74c3c); font-size: 1.05em; }
+    .error-msg { color: var(--vscode-foreground); word-break: break-word; max-width: 100%; }
+    .spinner {
+      width: 24px;
+      height: 24px;
+      border: 2.5px solid var(--vscode-panel-border);
+      border-top-color: var(--vscode-textLink-foreground);
+      border-radius: 50%;
+      animation: lg-spin 0.8s linear infinite;
+    }
+    @keyframes lg-spin { to { transform: rotate(360deg); } }
     .header { border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 12px; margin-bottom: 14px; }
-    h1 { font-size: 1.4em; margin: 0 0 6px; }
-    h2 { font-size: 1.12em; margin-top: 18px; border-left: 3px solid var(--vscode-textLink-foreground); padding-left: 8px; }
-    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; align-items: center; }
+    h1 { font-size: 1.35em; margin: 0 0 6px; word-break: break-word; }
+    h2 { font-size: 1.1em; margin-top: 18px; border-left: 3px solid var(--vscode-textLink-foreground); padding-left: 8px; }
+    h3 { font-size: 1em; margin-top: 16px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
     .chip { font-size: 0.82em; padding: 2px 8px; border-radius: 4px; background: var(--vscode-textCodeBlock-background); color: var(--vscode-descriptionForeground); }
-    .diff-pill { font-size: 0.78em; padding: 2px 8px; border-radius: 4px; color: #fff; font-weight: 600; display: inline-block; }
+    .diff-pill { font-size: 0.78em; padding: 2px 8px; border-radius: 4px; color: #fff; font-weight: 600; display: inline-block; white-space: nowrap; }
     .tags-box { margin-top: 8px; font-size: 0.86em; color: var(--vscode-descriptionForeground); }
     .tags-box summary { cursor: pointer; }
     .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
@@ -727,30 +967,41 @@ class WorkspaceWebview {
       cursor: pointer;
       border: 1px solid var(--vscode-button-border, transparent);
       border-radius: 4px;
-      padding: 5px 12px;
-      font-size: 0.88em;
+      padding: 5px 11px;
+      font-size: 0.86em;
       background: var(--vscode-button-secondaryBackground);
       color: var(--vscode-button-secondaryForeground);
     }
     button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
     button:hover:not(:disabled) { opacity: 0.9; }
-    .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+    .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; align-items: center; }
     .filter-bar select, .filter-bar input {
       background: var(--vscode-input-background);
       color: var(--vscode-input-foreground);
       border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
       border-radius: 4px;
       padding: 5px 8px;
-      font-size: 0.88em;
+      font-size: 0.86em;
+      max-width: 100%;
     }
-    .filter-bar input { flex: 1; min-width: 160px; }
-    .list-meta { font-size: 0.86em; color: var(--vscode-descriptionForeground); margin-bottom: 8px; }
-    .data-table { width: 100%; border-collapse: collapse; margin: 8px 0 14px; }
-    .data-table th, .data-table td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--vscode-panel-border); }
+    .filter-bar input { flex: 1 1 140px; min-width: 0; }
+    .list-meta { font-size: 0.84em; color: var(--vscode-descriptionForeground); margin-bottom: 8px; }
+    .table-wrap { width: 100%; overflow-x: auto; }
+    .data-table { width: 100%; border-collapse: collapse; margin: 4px 0 12px; }
+    .data-table th, .data-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--vscode-panel-border); vertical-align: middle; }
+    .data-table th { white-space: nowrap; }
     .clickable-row { cursor: pointer; }
     .clickable-row:hover { background: var(--vscode-list-hoverBackground); }
-    .pid-cell { font-family: var(--vscode-editor-font-family); font-weight: 600; white-space: nowrap; }
-    .rate-cell { white-space: nowrap; color: var(--vscode-descriptionForeground); }
+    .pid-cell { font-family: var(--vscode-editor-font-family); font-weight: 600; white-space: nowrap; width: 1%; }
+    .title-cell { word-break: break-word; overflow-wrap: anywhere; }
+    .nowrap-cell { white-space: nowrap; width: 1%; }
+    .rate-cell { white-space: nowrap; color: var(--vscode-descriptionForeground); width: 1%; text-align: right; }
+    .progress-cell { white-space: nowrap; width: 1%; text-align: right; }
+    .progress-wrap { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; }
+    .progress-track { width: 56px; height: 6px; border-radius: 999px; background: var(--vscode-panel-border); overflow: hidden; flex-shrink: 0; }
+    .progress-fill { height: 100%; background: var(--vscode-textLink-foreground, #3794ff); border-radius: 999px; }
+    .progress-text { white-space: nowrap; flex-shrink: 0; font-size: 0.84em; color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
+    .notice { margin: 10px 0; padding: 8px 12px; border-radius: 6px; border-left: 3px solid #f39c11; background: var(--vscode-textCodeBlock-background); font-size: 0.9em; }
     .pager { display: flex; gap: 12px; align-items: center; justify-content: center; margin-top: 14px; }
     .empty { text-align: center; color: var(--vscode-descriptionForeground); padding: 18px; }
     pre {
@@ -771,7 +1022,7 @@ class WorkspaceWebview {
     .sample-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 0.86em; color: var(--vscode-descriptionForeground); }
     .copy-btn { padding: 2px 8px; font-size: 0.8em; }
     .solution-card { border: 1px solid var(--vscode-panel-border); border-radius: 6px; padding: 12px 14px; margin-bottom: 14px; }
-    .solution-head { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 6px; margin-bottom: 8px; }
+    .solution-head { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 6px; margin-bottom: 8px; flex-wrap: wrap; }
     .math-display { text-align: center; margin: 10px 0; overflow-x: auto; }
     .tok-com { color: #6A9955; font-style: italic; }
     .tok-pre { color: #C586C0; }
@@ -789,7 +1040,7 @@ class WorkspaceWebview {
     body.vscode-light .tok-fn { color: #795E26; }
     a { color: var(--vscode-textLink-foreground); }
     img { max-width: 100%; height: auto; border-radius: 6px; background: #fff; padding: 2px; }
-    table { border-collapse: collapse; margin: 10px 0; max-width: 100%; }
+    .content table { border-collapse: collapse; margin: 10px 0; max-width: 100%; display: block; overflow-x: auto; }
     .content th, .content td { border: 1px solid var(--vscode-panel-border); padding: 6px 10px; }
   </style>
 </head>
@@ -858,7 +1109,6 @@ class WorkspaceWebview {
       });
     });
 
-    // Problem list filters
     const plSearch = (page) => {
       vscode.postMessage({
         type: 'searchProblemList',
@@ -881,7 +1131,6 @@ class WorkspaceWebview {
     document.getElementById('pl-prev')?.addEventListener('click', () => plSearch(${(view.payload?.filters?.page || 1) - 1}));
     document.getElementById('pl-next')?.addEventListener('click', () => plSearch(${(view.payload?.filters?.page || 1) + 1}));
 
-    // Training list filters
     const tlSearch = (page) => {
       vscode.postMessage({
         type: 'searchTrainingList',
